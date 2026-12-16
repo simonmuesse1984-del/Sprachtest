@@ -84,7 +84,9 @@
   #log li { padding: 10px 0; border-bottom: 1px solid var(--line); font-size: 15px; }
   #log li:last-child { border-bottom: 0; }
   #log .code { font-family: ui-monospace, Menlo, monospace; font-weight: 700; }
-  #log .empty { color: var(--muted); }
+  #log .empty, #trace .empty { color: var(--muted); }
+  #trace { list-style: none; margin: 0; padding: 0; font-family: ui-monospace, Menlo, monospace; font-size: 13px; color: var(--muted); }
+  #trace li { padding: 4px 0; border-bottom: 1px solid var(--line); }
   #report { font-family: ui-monospace, Menlo, monospace; font-size: 13px; min-height: 220px; }
 </style>
 </head>
@@ -134,6 +136,12 @@
   <ul id="log"><li class="empty">Bisher keine Fehler.</li></ul>
 </section>
 
+<section class="card">
+  <h2>Ablauf</h2>
+  <div class="status">Jedes Ereignis von Mikrofon, Erkennung und Vorlesen – zeigt, wo es hängt.</div>
+  <ul id="trace"><li class="empty">Noch nichts passiert.</li></ul>
+</section>
+
 <!-- 6: Kopieren -->
 <section class="card">
   <button id="btnCopy" class="primary">📋 Ergebnis kopieren</button>
@@ -153,8 +161,32 @@
     srWorked: null,    // true = Text erkannt, false = blockierender Fehler
     gumOk: null,       // true/false nach getUserMedia-Test
     ttsWorked: null,   // true = Vorlesen gestartet
-    errors: []
+    errors: [],
+    trace: [],
+    recStarted: 0,
+    recEnded: 0,
+    recForced: 0
   };
+
+  function trace(msg) {
+    var line = now() + '  ' + msg;
+    state.trace.push(line);
+    var ul = $('trace');
+    if (!ul) return;
+    var empty = ul.querySelector('.empty');
+    if (empty) empty.remove();
+    var li = document.createElement('li');
+    li.textContent = line;
+    ul.insertBefore(li, ul.firstChild);
+    while (ul.children.length > 40) ul.removeChild(ul.lastChild);
+  }
+
+  function wait(ms) { return new Promise(function (r) { setTimeout(r, ms); }); }
+
+  function updateRecCount() {
+    setDiag('recCount', state.recStarted + ' gestartet / ' + state.recEnded + ' sauber beendet / ' + state.recForced + ' zwangsweise zurückgesetzt',
+      state.recForced ? 'bad' : (state.recStarted === state.recEnded ? 'ok' : 'warn'));
+  }
   var activeRec = null;
   var germanVoices = [];
 
@@ -170,6 +202,7 @@
       'language-not-supported': 'Deutsch (de-DE) wird von diesem Erkennungsdienst nicht unterstützt.',
       'bad-grammar': 'Interner Grammatikfehler der Spracherkennung.',
       'InvalidStateError': 'Die Erkennung lief bereits und konnte nicht erneut gestartet werden.',
+      'hang': 'Die Erkennung hat auf „Stopp“ nicht reagiert und wurde zwangsweise zurückgesetzt – typischer Safari-Hänger; das Mikrofon kann danach belegt bleiben.',
       'not-available': 'Dieser Browser bietet keine Spracherkennung an.'
     },
     getUserMedia: {
@@ -244,6 +277,7 @@
     ['sr', 'SpeechRecognition verfügbar'],
     ['srLast', 'Spracherkennung – letztes Ergebnis'],
     ['srAudio', 'Spracherkennung – Audio vom Mikrofon empfangen'],
+    ['recCount', 'Aufnahmen (gestartet / beendet / hängengeblieben)'],
     ['tts', 'speechSynthesis verfügbar'],
     ['voices', 'Deutsche Stimmen'],
     ['ttsLast', 'Vorlesen – letztes Ergebnis'],
@@ -416,11 +450,12 @@
         if (v) u.voice = v;
         u.rate = 1; u.pitch = 1; u.volume = 1;
         u.onstart = function () {
+          trace('Vorlesen: start');
           state.ttsWorked = true;
           setDiag('ttsLast', 'Vorlesen gestartet (Stimme: ' + (v ? v.name : 'Standard, de-DE') + ')', 'ok');
           updateVerdict();
         };
-        u.onend = function () { finish(true); };
+        u.onend = function () { trace('Vorlesen: end'); finish(true); };
         u.onerror = function (e) {
           var code = e.error || 'unbekannt';
           if (code !== 'interrupted' && code !== 'canceled') {
@@ -432,7 +467,7 @@
           finish(false);
         };
         // Sicherheitsnetz, falls onend (bekannter Browserfehler) nie kommt
-        timer = setTimeout(function () { finish(true); }, 5000 + text.length * 120);
+        timer = setTimeout(function () { trace('Vorlesen: kein end-Ereignis – weiter nach Zeitlimit'); finish(true); }, 5000 + text.length * 120);
         synth.speak(u);
       };
       if (synth.speaking || synth.pending) { synth.cancel(); setTimeout(go, 150); } else { go(); }
@@ -443,16 +478,35 @@
   var BLOCKING = ['not-allowed', 'service-not-allowed', 'audio-capture', 'network', 'language-not-supported'];
 
   function newRec(continuous) {
+    // Eine evtl. noch laufende alte Erkennung hart beenden, damit das Mikrofon frei wird
+    if (activeRec) {
+      trace('Alte Erkennung wird vor Neustart abgebrochen');
+      try { activeRec.abort(); } catch (e) {}
+      activeRec = null;
+    }
     var r = new SR();
+    var n = ++state.recStarted;
+    updateRecCount();
     r.lang = 'de-DE';
     r.continuous = continuous;
     r.interimResults = true;
     r.maxAlternatives = 1;
+    ['start', 'audiostart', 'speechstart', 'speechend', 'audioend'].forEach(function (ev) {
+      r.addEventListener(ev, function () { trace('Erkennung #' + n + ': ' + ev); });
+    });
+    r.addEventListener('end', function () {
+      if (r._ended) return;
+      r._ended = true;
+      state.recEnded++;
+      updateRecCount();
+      trace('Erkennung #' + n + ': end (Mikrofon freigegeben)');
+    });
     r.onaudiostart = function () { setDiag('srAudio', 'ja – Audio kommt an', 'ok'); };
     r.addEventListener('error', function (e) {
       var code = e.error || 'unbekannt';
       if (BLOCKING.indexOf(code) !== -1 && state.srWorked !== true) state.srWorked = false;
       var cls = (code === 'no-speech' || code === 'aborted') ? 'warn' : 'bad';
+      trace('Erkennung #' + n + ': error ' + code);
       setDiag('srLast', 'Fehler: ' + code, cls);
       if (code === 'not-allowed' || code === 'service-not-allowed') setDiag('srAudio', 'nein – Zugriff blockiert', 'bad');
       logError('SpeechRecognition', code, e.message || '');
@@ -476,6 +530,34 @@
     return { fin: fin, inter: inter };
   }
 
+  // Sauber stoppen; reagiert Safari nicht, nach 1,5 s abort(), nach weiteren 1,5 s zwangsweise zurücksetzen
+  function stopRec(r) {
+    trace('Stopp angefordert');
+    try { r.stop(); } catch (e) {}
+    setTimeout(function () {
+      if (r._ended || activeRec !== r) return;
+      trace('Kein end nach stop() – erzwinge abort()');
+      try { r.abort(); } catch (e) {}
+      setTimeout(function () {
+        if (r._ended || activeRec !== r) return;
+        state.recForced++;
+        updateRecCount();
+        logError('SpeechRecognition', 'hang', 'Weder stop() noch abort() haben ein end-Ereignis ausgelöst.');
+        r._ended = true;
+        activeRec = null;
+        if (typeof r.onend === 'function') r.onend();
+      }, 1500);
+    }, 1500);
+  }
+
+  function cleanup(reason) {
+    if (activeRec) {
+      trace('Seite verlassen (' + reason + ') – Erkennung wird abgebrochen');
+      try { activeRec.abort(); } catch (e) {}
+    }
+    if (synth && (synth.speaking || synth.pending)) synth.cancel();
+  }
+
   function setSpeakBtn(recording) {
     var b = $('btnSpeak');
     b.textContent = recording ? '⏹️ Aufnahme beenden' : '🎙️ Sprechen';
@@ -483,7 +565,7 @@
   }
 
   function toggleSpeak() {
-    if (activeRec) { try { activeRec.stop(); } catch (e) {} return; }
+    if (activeRec) { stopRec(activeRec); return; }
     if (!SR) {
       logError('SpeechRecognition', 'not-available');
       setDiag('srLast', 'nicht verfügbar', 'bad');
@@ -491,7 +573,7 @@
       updateVerdict();
       return;
     }
-    if (synth) synth.cancel();
+    if (synth && (synth.speaking || synth.pending)) { trace('Laufendes Vorlesen abgebrochen'); synth.cancel(); }
     var rec = newRec(true);
     activeRec = rec;
     $('text').value = '';
@@ -502,7 +584,7 @@
       if (r.fin.trim()) markSrOk(r.fin.trim());
     };
     rec.onend = function () {
-      activeRec = null;
+      if (activeRec === rec) activeRec = null;
       setSpeakBtn(false);
       $('speakStatus').textContent = $('text').value ? 'Aufnahme beendet.' : 'Aufnahme beendet – kein Text erkannt.';
     };
@@ -523,7 +605,7 @@
         $('dialogAnswer').textContent = (fin + inter).trim() || '…';
         if (fin.trim()) markSrOk(fin.trim());
       };
-      rec.onend = function () { activeRec = null; resolve({ text: (fin || inter).trim(), error: err }); };
+      rec.onend = function () { if (activeRec === rec) activeRec = null; resolve({ text: (fin || inter).trim(), error: err }); };
       try { rec.start(); }
       catch (e) { activeRec = null; logError('SpeechRecognition', e.name, e.message); resolve({ text: '', error: e.name }); }
     });
@@ -531,11 +613,14 @@
 
   function runDialog() {
     var btn = $('btnDialog');
-    if (activeRec) { try { activeRec.stop(); } catch (e) {} return; }
+    if (activeRec) { stopRec(activeRec); return; }
     btn.disabled = true;
     $('dialogAnswer').textContent = '';
     $('dialogStatus').textContent = '🔊 Frage wird vorgelesen …';
     speak('Wie ist dein Match heute gelaufen?').then(function () {
+      // Pause, damit iOS die Audio-Ausgabe freigibt, bevor das Mikrofon startet
+      return wait(500);
+    }).then(function () {
       $('dialogStatus').textContent = '🎙️ Ich höre zu – antworte jetzt.';
       btn.disabled = false;
       btn.textContent = '⏹️ Zuhören beenden';
@@ -550,7 +635,9 @@
       }
       $('dialogAnswer').textContent = res.text;
       $('dialogStatus').textContent = '🔊 Bestätigung wird vorgelesen …';
-      return speak('Danke, ich habe verstanden: ' + res.text).then(function () {
+      return wait(500).then(function () {
+        return speak('Danke, ich habe verstanden: ' + res.text);
+      }).then(function () {
         $('dialogStatus').textContent = 'Gesprächstest abgeschlossen.';
       });
     }).catch(function (e) {
@@ -572,7 +659,9 @@
     }
     btn.disabled = true;
     $('micStatus').textContent = 'Frage Mikrofon an …';
+    trace('getUserMedia: Anfrage');
     navigator.mediaDevices.getUserMedia({ audio: true }).then(function (stream) {
+      trace('getUserMedia: erlaubt');
       state.gumOk = true;
       var track = stream.getAudioTracks()[0];
       setDiag('gum', 'ERLAUBT – Mikrofon: ' + ((track && track.label) || 'unbenannt'), 'ok');
@@ -580,6 +669,7 @@
       checkPermission();
       measureLevel(stream, function (peak) {
         stream.getTracks().forEach(function (t) { t.stop(); });
+        trace('getUserMedia: Mikrofon wieder freigegeben');
         var pct = Math.round(peak * 100);
         var info = pct > 3 ? 'Signal empfangen (Spitzenpegel ' + pct + ' %).' : 'Kaum Signal (Spitzenpegel ' + pct + ' %) – evtl. stumm oder sehr leise.';
         $('micStatus').textContent = 'Mikrofonzugriff erlaubt. ' + info;
@@ -587,6 +677,7 @@
         btn.disabled = false;
       });
     }).catch(function (e) {
+      trace('getUserMedia: ' + e.name);
       state.gumOk = false;
       setDiag('gum', 'BLOCKIERT – ' + e.name, 'bad');
       $('micStatus').textContent = 'Kein Zugriff: ' + e.name + ' – ' + explain('getUserMedia', e.name);
@@ -626,6 +717,9 @@
   function buildReport() {
     var lines = ['SPRACH-TEST – Diagnose', 'Zeit: ' + new Date().toLocaleString('de-DE'), 'Gesamteinschätzung: ' + $('verdict').textContent, ''];
     DIAG.forEach(function (d) { lines.push(d[1] + ': ' + diagValues[d[0]]); });
+    lines.push('', 'ABLAUF:');
+    if (!state.trace.length) lines.push('leer');
+    state.trace.forEach(function (t) { lines.push('  ' + t); });
     lines.push('', 'FEHLERMELDUNGEN:');
     if (!state.errors.length) lines.push('keine');
     state.errors.forEach(function (e) {
@@ -666,6 +760,10 @@
     setDiag('sr', SR ? 'ja (' + (window.SpeechRecognition ? 'SpeechRecognition' : 'webkitSpeechRecognition') + ')' : 'NEIN', SR ? 'ok' : 'bad');
     setDiag('srLast', 'noch nicht getestet', '');
     setDiag('srAudio', 'noch nicht getestet', '');
+    updateRecCount();
+    window.addEventListener('pagehide', function () { cleanup('pagehide'); });
+    document.addEventListener('visibilitychange', function () { if (document.hidden) cleanup('Tab im Hintergrund'); });
+    trace('Seite geladen (Version 2)');
     setDiag('tts', synth ? 'ja' : 'NEIN', synth ? 'ok' : 'bad');
     setDiag('ttsLast', 'noch nicht getestet', '');
     setDiag('gum', 'noch nicht getestet – „Mikrofon direkt prüfen“ antippen', '');
