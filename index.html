@@ -63,7 +63,13 @@
     font-family: inherit; font-size: 18px; color: var(--fg);
     background: var(--bg); border: 1px solid var(--line); border-radius: 12px; resize: vertical;
   }
-  textarea:focus { outline: 2px solid var(--accent); }
+  textarea:focus, select:focus { outline: 2px solid var(--accent); }
+  select {
+    width: 100%; min-height: 56px; padding: 12px 14px; margin: 4px 0;
+    font-family: inherit; font-size: 17px; color: var(--fg);
+    background: var(--bg); border: 1px solid var(--line); border-radius: 12px;
+    -webkit-appearance: none; appearance: none;
+  }
   .status { color: var(--muted); font-size: 15px; min-height: 22px; margin: 4px 0; }
   .answer {
     background: var(--bg); border: 1px dashed var(--line); border-radius: 12px;
@@ -106,6 +112,8 @@
   <div id="speakStatus" class="status"></div>
   <textarea id="text" placeholder="Hier erscheint der erkannte Text. Du kannst auch selbst etwas eintippen."></textarea>
   <button id="btnRead">🔊 Vorlesen</button>
+  <label for="voiceSel" class="status" style="display:block;margin-top:10px">Stimme</label>
+  <select id="voiceSel"><option value="">Automatisch (beste deutsche Stimme)</option></select>
 </section>
 
 <!-- 3: Mini-Gespräch -->
@@ -415,26 +423,70 @@
   }
 
   /* ---------- Sprachausgabe ---------- */
+  // Qualität einer Stimme schätzen: Premium > Erweitert > Google/Online > Standard; Spaßstimmen nach hinten
+  var NOVELTY = /eloquence|grandma|grandpa|oma|opa|rocko|shelley|flo\b|reed|sandy|eddy|bad news|bahh|bells|boing|bubbles|cellos|jester|organ|superstar|trinoids|whisper|wobble|zarvox|albert|fred|junior|ralph|kathy/i;
+  function voiceTier(v) {
+    var id = (v.name + ' ' + v.voiceURI).toLowerCase();
+    if (/premium/.test(id)) return { score: 100, label: 'Premium' };
+    if (/enhanced|erweitert|siri/.test(id)) return { score: 70, label: 'Erweitert' };
+    if (NOVELTY.test(id)) return { score: -50, label: 'Effektstimme' };
+    if (/google|neural|natural|online/.test(id)) return { score: 50, label: 'Online/Neural' };
+    return { score: 20, label: 'Standard' };
+  }
+  function voiceScore(v) {
+    var s = voiceTier(v).score;
+    if (/^de[-_]DE$/i.test(v.lang)) s += 10;
+    if (v.localService) s += 3;
+    return s;
+  }
+
+  function readSavedVoice() { try { return localStorage.getItem('sprachtest.voice') || ''; } catch (e) { return ''; } }
+  function saveVoice(uri) { try { localStorage.setItem('sprachtest.voice', uri); } catch (e) {} }
+
   function loadVoices() {
     if (!synth) return;
     var all = synth.getVoices() || [];
-    germanVoices = all.filter(function (v) { return /^de([-_]|$)/i.test(v.lang); });
+    germanVoices = all.filter(function (v) { return /^de([-_]|$)/i.test(v.lang); })
+      .sort(function (a, b) { return voiceScore(b) - voiceScore(a); });
+    fillVoiceSelect();
     if (!all.length) {
       setDiag('voices', 'Stimmenliste noch leer (lädt evtl. noch)', 'warn');
     } else if (!germanVoices.length) {
       setDiag('voices', 'keine deutsche Stimme gefunden (' + all.length + ' Stimmen insgesamt)', 'bad');
     } else {
+      var best = voiceTier(germanVoices[0]).score;
       setDiag('voices', germanVoices.map(function (v) {
-        return v.name + ' (' + v.lang + (v.localService ? ', offline' : ', online') + ')';
-      }).join(' · '), 'ok');
+        return v.name + ' (' + v.lang + ', ' + voiceTier(v).label + (v.localService ? ', offline' : ', online') + ')';
+      }).join(' · ') + (best < 70 ? ' – Tipp: Premium- oder Erweitert-Stimme in den Einstellungen laden' : ''), best < 70 ? 'warn' : 'ok');
     }
+  }
+
+  function fillVoiceSelect() {
+    var sel = $('voiceSel');
+    if (!sel) return;
+    var current = sel.value || readSavedVoice();
+    while (sel.options.length > 1) sel.remove(1);
+    sel.options[0].textContent = germanVoices.length
+      ? 'Automatisch – ' + germanVoices[0].name + ' (' + voiceTier(germanVoices[0]).label + ')'
+      : 'Automatisch (beste deutsche Stimme)';
+    germanVoices.forEach(function (v) {
+      var o = document.createElement('option');
+      o.value = v.voiceURI;
+      o.textContent = v.name + ' · ' + voiceTier(v).label + ' · ' + v.lang;
+      sel.appendChild(o);
+    });
+    var exists = germanVoices.some(function (v) { return v.voiceURI === current; });
+    sel.value = exists ? current : '';
   }
 
   function pickVoice() {
     if (!germanVoices.length) return null;
-    var deDE = germanVoices.filter(function (v) { return /^de[-_]DE$/i.test(v.lang); });
-    var pool = deDE.length ? deDE : germanVoices;
-    return pool.filter(function (v) { return v.localService; })[0] || pool[0];
+    var chosen = $('voiceSel') ? $('voiceSel').value : '';
+    if (chosen) {
+      var match = germanVoices.filter(function (v) { return v.voiceURI === chosen; })[0];
+      if (match) return match;
+    }
+    return germanVoices[0];
   }
 
   function speak(text) {
@@ -763,7 +815,7 @@
     updateRecCount();
     window.addEventListener('pagehide', function () { cleanup('pagehide'); });
     document.addEventListener('visibilitychange', function () { if (document.hidden) cleanup('Tab im Hintergrund'); });
-    trace('Seite geladen (Version 2)');
+    trace('Seite geladen (Version 3)');
     setDiag('tts', synth ? 'ja' : 'NEIN', synth ? 'ok' : 'bad');
     setDiag('ttsLast', 'noch nicht getestet', '');
     setDiag('gum', 'noch nicht getestet – „Mikrofon direkt prüfen“ antippen', '');
@@ -786,6 +838,12 @@
     $('btnRead').addEventListener('click', function () {
       var t = $('text').value.trim();
       speak(t || 'Das Textfeld ist leer. Sprich oder tippe zuerst etwas ein.');
+    });
+    $('voiceSel').addEventListener('change', function () {
+      saveVoice(this.value);
+      var v = pickVoice();
+      trace('Stimme gewählt: ' + (v ? v.name : 'Standard'));
+      speak('Hallo, so klinge ich. Wie ist dein Match heute gelaufen?');
     });
     $('btnDialog').addEventListener('click', runDialog);
     $('btnMic').addEventListener('click', testMic);
