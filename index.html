@@ -1,0 +1,702 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+<base target="_top">
+<meta charset="utf-8">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@600;700&family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+<style>
+  :root {
+    --bg: #111B2B;
+    --fg: #F4F7FA;
+    --accent: #D7F93E;
+    --muted: #8793A3;
+    --card: #19263A;
+    --line: #2A3950;
+    --bad: #FF6B6B;
+    --warn: #FFC857;
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; background: var(--bg); color: var(--fg); }
+  body {
+    font-family: 'Inter', system-ui, -apple-system, sans-serif;
+    font-size: 17px; line-height: 1.45;
+    padding: 18px 16px 48px;
+    max-width: 640px; margin: 0 auto;
+    -webkit-text-size-adjust: 100%;
+  }
+  h1, h2 {
+    font-family: 'Barlow Condensed', 'Arial Narrow', sans-serif;
+    font-weight: 700; letter-spacing: .02em; text-transform: uppercase; margin: 0;
+  }
+  h1 { font-size: 34px; line-height: 1.05; }
+  h1 span { color: var(--accent); }
+  h2 { font-size: 24px; margin-bottom: 10px; }
+  p.sub { color: var(--muted); margin: 6px 0 18px; font-size: 15px; }
+  .card {
+    background: var(--card); border: 1px solid var(--line);
+    border-radius: 16px; padding: 16px; margin-bottom: 16px;
+  }
+  .verdict { font-weight: 600; font-size: 16px; border-left: 5px solid var(--muted); }
+  .verdict.ok { border-left-color: var(--accent); }
+  .verdict.warn { border-left-color: var(--warn); }
+  .verdict.bad { border-left-color: var(--bad); }
+  button {
+    font-family: inherit; font-size: 20px; font-weight: 600;
+    width: 100%; min-height: 64px; padding: 14px 18px; margin: 6px 0;
+    border-radius: 14px; border: 2px solid var(--accent);
+    background: transparent; color: var(--fg); cursor: pointer;
+    -webkit-tap-highlight-color: transparent; touch-action: manipulation;
+  }
+  button.primary { background: var(--accent); color: var(--bg); min-height: 84px; font-size: 24px; }
+  button.secondary { border-color: var(--muted); }
+  button:active { transform: scale(.98); }
+  button:disabled { opacity: .45; }
+  button.recording {
+    background: var(--bad); border-color: var(--bad); color: #fff;
+    animation: pulse 1.2s ease-in-out infinite;
+  }
+  @keyframes pulse { 0%,100% { box-shadow: 0 0 0 0 rgba(255,107,107,.6); } 50% { box-shadow: 0 0 0 10px rgba(255,107,107,0); } }
+  textarea {
+    width: 100%; min-height: 130px; padding: 14px; margin: 6px 0;
+    font-family: inherit; font-size: 18px; color: var(--fg);
+    background: var(--bg); border: 1px solid var(--line); border-radius: 12px; resize: vertical;
+  }
+  textarea:focus { outline: 2px solid var(--accent); }
+  .status { color: var(--muted); font-size: 15px; min-height: 22px; margin: 4px 0; }
+  .answer {
+    background: var(--bg); border: 1px dashed var(--line); border-radius: 12px;
+    padding: 12px; min-height: 52px; font-size: 18px; margin: 8px 0;
+  }
+  .meter { height: 12px; background: var(--bg); border-radius: 6px; overflow: hidden; margin: 8px 0; border: 1px solid var(--line); }
+  .meter div { height: 100%; width: 0; background: var(--accent); transition: width .08s linear; }
+  dl { margin: 0; }
+  .row { padding: 10px 0; border-bottom: 1px solid var(--line); }
+  .row:last-child { border-bottom: 0; }
+  dt { color: var(--muted); font-size: 14px; }
+  dd { margin: 2px 0 0; font-weight: 500; word-break: break-word; }
+  .ok { color: var(--accent); }
+  .warn { color: var(--warn); }
+  .bad { color: var(--bad); }
+  .small { font-size: 13px; color: var(--muted); font-weight: 400; }
+  #log { list-style: none; margin: 0; padding: 0; }
+  #log li { padding: 10px 0; border-bottom: 1px solid var(--line); font-size: 15px; }
+  #log li:last-child { border-bottom: 0; }
+  #log .code { font-family: ui-monospace, Menlo, monospace; font-weight: 700; }
+  #log .empty { color: var(--muted); }
+  #report { font-family: ui-monospace, Menlo, monospace; font-size: 13px; min-height: 220px; }
+</style>
+</head>
+<body>
+
+<header>
+  <h1>Sprach-<span>Test</span></h1>
+  <p class="sub">Prüft Spracheingabe, Vorlesen und Mikrofonzugriff in dieser Apps-Script-Web-App.</p>
+</header>
+
+<div id="verdict" class="card verdict">Noch nicht vollständig getestet – tippe „Mikrofon direkt prüfen“ und „Sprechen“ an.</div>
+
+<!-- 1 + 2: Diktieren und Vorlesen -->
+<section class="card">
+  <h2>Sprechen &amp; Vorlesen</h2>
+  <button id="btnSpeak" class="primary">🎙️ Sprechen</button>
+  <div id="speakStatus" class="status"></div>
+  <textarea id="text" placeholder="Hier erscheint der erkannte Text. Du kannst auch selbst etwas eintippen."></textarea>
+  <button id="btnRead">🔊 Vorlesen</button>
+</section>
+
+<!-- 3: Mini-Gespräch -->
+<section class="card">
+  <h2>Mini-Gesprächstest</h2>
+  <div class="status">Die Seite fragt, hört zu und bestätigt deine Antwort.</div>
+  <button id="btnDialog">💬 Gespräch starten</button>
+  <div id="dialogStatus" class="status"></div>
+  <div id="dialogAnswer" class="answer"></div>
+</section>
+
+<!-- 4: getUserMedia -->
+<section class="card">
+  <h2>Mikrofon direkt prüfen</h2>
+  <button id="btnMic" class="secondary">🎚️ Mikrofon direkt prüfen</button>
+  <div class="meter"><div id="meterBar"></div></div>
+  <div id="micStatus" class="status">Misst nach Freigabe 3 Sekunden lang den Pegel – sprich dabei etwas.</div>
+</section>
+
+<!-- 5: Diagnose -->
+<section class="card">
+  <h2>Diagnose</h2>
+  <dl id="diag"></dl>
+</section>
+
+<section class="card">
+  <h2>Fehlermeldungen</h2>
+  <ul id="log"><li class="empty">Bisher keine Fehler.</li></ul>
+</section>
+
+<!-- 6: Kopieren -->
+<section class="card">
+  <button id="btnCopy" class="primary">📋 Ergebnis kopieren</button>
+  <div id="copyStatus" class="status"></div>
+  <textarea id="report" readonly hidden></textarea>
+</section>
+
+<script>
+(function () {
+  'use strict';
+
+  var $ = function (id) { return document.getElementById(id); };
+  var SR = window.SpeechRecognition || window.webkitSpeechRecognition || null;
+  var synth = ('speechSynthesis' in window) ? window.speechSynthesis : null;
+
+  var state = {
+    srWorked: null,    // true = Text erkannt, false = blockierender Fehler
+    gumOk: null,       // true/false nach getUserMedia-Test
+    ttsWorked: null,   // true = Vorlesen gestartet
+    errors: []
+  };
+  var activeRec = null;
+  var germanVoices = [];
+
+  /* ---------- Fehlererklärungen ---------- */
+  var EXPLAIN = {
+    SpeechRecognition: {
+      'not-allowed': 'Mikrofonzugriff verweigert – durch dich, die Browser-Einstellungen oder weil der umgebende Rahmen (iframe) das Mikrofon nicht freigibt.',
+      'service-not-allowed': 'Der Browser bzw. das System lässt den Spracherkennungsdienst hier nicht zu (typisch in eingebetteten Rahmen, In-App-Browsern oder wenn Siri/Diktat deaktiviert ist).',
+      'no-speech': 'Es wurde keine Sprache gehört – zu leise, zu lange gewartet oder das Mikrofon liefert kein Signal. Kein Sperrproblem.',
+      'audio-capture': 'Kein Mikrofon gefunden oder es konnte kein Ton aufgenommen werden (evtl. von anderer App belegt).',
+      'network': 'Netzwerkfehler – die Spracherkennung schickt die Aufnahme je nach Browser an einen Erkennungsserver und braucht Internet.',
+      'aborted': 'Die Aufnahme wurde abgebrochen (z. B. durch erneutes Antippen oder einen neuen Vorgang).',
+      'language-not-supported': 'Deutsch (de-DE) wird von diesem Erkennungsdienst nicht unterstützt.',
+      'bad-grammar': 'Interner Grammatikfehler der Spracherkennung.',
+      'InvalidStateError': 'Die Erkennung lief bereits und konnte nicht erneut gestartet werden.',
+      'not-available': 'Dieser Browser bietet keine Spracherkennung an.'
+    },
+    getUserMedia: {
+      'NotAllowedError': 'Mikrofonzugriff verweigert – durch dich, die Browser-Einstellungen oder die Berechtigungsrichtlinie des iframes (häufigste Ursache in Apps Script).',
+      'NotFoundError': 'Es wurde kein Mikrofon gefunden.',
+      'NotReadableError': 'Mikrofon vorhanden, aber belegt oder gesperrt (andere App, laufendes Telefonat).',
+      'SecurityError': 'Sicherheitsblockade – Seite gilt nicht als sicher oder die Funktion ist per Richtlinie gesperrt.',
+      'AbortError': 'Der Zugriff wurde unerwartet abgebrochen.',
+      'OverconstrainedError': 'Das Gerät kann die gewünschten Audio-Einstellungen nicht erfüllen.',
+      'TypeError': 'Ungültiger Aufruf – oft fehlt navigator.mediaDevices, weil die Seite nicht als sicher gilt.',
+      'not-available': 'navigator.mediaDevices.getUserMedia gibt es in diesem Kontext nicht.'
+    },
+    speechSynthesis: {
+      'not-allowed': 'Vorlesen blockiert – meist, weil es nicht direkt durch Antippen ausgelöst wurde (v. a. iOS).',
+      'interrupted': 'Vorlesen wurde durch eine neue Ausgabe unterbrochen.',
+      'canceled': 'Vorlesen wurde abgebrochen.',
+      'audio-busy': 'Die Audioausgabe ist gerade belegt.',
+      'audio-hardware': 'Kein Audioausgabegerät gefunden.',
+      'network': 'Die (Online-)Stimme braucht eine Internetverbindung.',
+      'synthesis-unavailable': 'Keine Sprachausgabe-Engine verfügbar.',
+      'synthesis-failed': 'Die Sprachausgabe ist fehlgeschlagen.',
+      'language-unavailable': 'Für Deutsch ist keine Stimme installiert.',
+      'voice-unavailable': 'Die gewählte Stimme ist nicht verfügbar.',
+      'text-too-long': 'Der Text ist zu lang zum Vorlesen.',
+      'invalid-argument': 'Ungültige Einstellung (Tempo, Tonhöhe oder Lautstärke).',
+      'not-available': 'Dieser Browser bietet keine Sprachausgabe an.'
+    },
+    Clipboard: {
+      'NotAllowedError': 'Zwischenablage im iframe blockiert – der Text wird unten zum manuellen Kopieren angezeigt.'
+    },
+    JavaScript: {}
+  };
+
+  function explain(source, code) {
+    var map = EXPLAIN[source] || {};
+    return map[code] || 'Unbekannter Fehler – siehe Originalmeldung.';
+  }
+
+  function now() {
+    var d = new Date();
+    return d.toLocaleTimeString('de-DE');
+  }
+
+  function logError(source, code, message) {
+    var entry = { time: now(), source: source, code: code || 'unbekannt', text: explain(source, code), raw: message || '' };
+    state.errors.push(entry);
+    var log = $('log');
+    var empty = log.querySelector('.empty');
+    if (empty) empty.remove();
+    var li = document.createElement('li');
+    var head = document.createElement('div');
+    head.innerHTML = '<span class="small"></span> · <span class="code bad"></span>';
+    head.children[0].textContent = entry.time + ' · ' + source;
+    head.children[1].textContent = entry.code;
+    var body = document.createElement('div');
+    body.textContent = entry.text;
+    li.appendChild(head);
+    li.appendChild(body);
+    if (entry.raw) {
+      var raw = document.createElement('div');
+      raw.className = 'small';
+      raw.textContent = 'Originalmeldung: ' + entry.raw;
+      li.appendChild(raw);
+    }
+    log.insertBefore(li, log.firstChild);
+  }
+
+  window.addEventListener('error', function (e) { logError('JavaScript', 'Skriptfehler', e.message); });
+
+  /* ---------- Diagnose-Tabelle ---------- */
+  var DIAG = [
+    ['sr', 'SpeechRecognition verfügbar'],
+    ['srLast', 'Spracherkennung – letztes Ergebnis'],
+    ['srAudio', 'Spracherkennung – Audio vom Mikrofon empfangen'],
+    ['tts', 'speechSynthesis verfügbar'],
+    ['voices', 'Deutsche Stimmen'],
+    ['ttsLast', 'Vorlesen – letztes Ergebnis'],
+    ['gum', 'getUserMedia-Test'],
+    ['perm', 'Mikrofon-Berechtigung (Permissions API)'],
+    ['policy', 'Mikrofon im Rahmen erlaubt (Permissions-Policy)'],
+    ['frame', 'Läuft in einem iframe'],
+    ['secure', 'Sicherer Kontext (HTTPS)'],
+    ['browser', 'Browser / Betriebssystem'],
+    ['ua', 'User Agent']
+  ];
+  var diagValues = {};
+
+  function buildDiag() {
+    var dl = $('diag');
+    DIAG.forEach(function (d) {
+      var row = document.createElement('div');
+      row.className = 'row';
+      var dt = document.createElement('dt'); dt.textContent = d[1];
+      var dd = document.createElement('dd'); dd.id = 'd_' + d[0]; dd.textContent = '–';
+      row.appendChild(dt); row.appendChild(dd); dl.appendChild(row);
+      diagValues[d[0]] = '–';
+    });
+  }
+
+  function setDiag(key, text, cls) {
+    diagValues[key] = text;
+    var el = $('d_' + key);
+    if (!el) return;
+    el.textContent = text;
+    el.className = cls || '';
+  }
+
+  /* ---------- Gesamteinschätzung ---------- */
+  function updateVerdict() {
+    var v = $('verdict');
+    var ttsOk = !!synth && state.ttsWorked !== false;
+    var micBlocked = state.gumOk === false || state.srWorked === false || !SR;
+    var msg, cls;
+    if (state.srWorked === true && ttsOk) {
+      msg = '✅ Funktioniert: Spracheingabe und Vorlesen laufen in dieser Web-App.'; cls = 'ok';
+    } else if (micBlocked && ttsOk) {
+      msg = '🟡 Eingeschränkt: Vorlesen ist möglich, die Spracheingabe ist hier blockiert oder nicht verfügbar.'; cls = 'warn';
+    } else if (micBlocked && !ttsOk) {
+      msg = '🔴 Funktioniert nicht: Weder Spracheingabe noch Vorlesen stehen hier zur Verfügung.'; cls = 'bad';
+    } else if (state.gumOk === true && state.srWorked === null) {
+      msg = 'Mikrofon ist freigegeben. Jetzt „Sprechen“ testen, um die Spracherkennung zu prüfen.'; cls = '';
+    } else {
+      msg = 'Noch nicht vollständig getestet – tippe „Mikrofon direkt prüfen“ und „Sprechen“ an.'; cls = '';
+    }
+    v.textContent = msg;
+    v.className = 'card verdict ' + cls;
+  }
+
+  /* ---------- Umgebung ---------- */
+  function detectFrame() {
+    var inFrame;
+    try { inFrame = window.self !== window.top; } catch (e) { inFrame = true; }
+    var depth = 0;
+    try {
+      var w = window;
+      while (w !== w.parent && depth < 10) { w = w.parent; depth++; }
+    } catch (e) { /* ignorieren */ }
+    var origins = '';
+    if (window.location.ancestorOrigins && window.location.ancestorOrigins.length) {
+      origins = Array.prototype.slice.call(window.location.ancestorOrigins).join(' → ');
+    }
+    var text = inFrame ? 'JA – Verschachtelungstiefe ' + depth : 'nein';
+    if (origins) text += ' (umgebende Seiten: ' + origins + ')';
+    setDiag('frame', text, inFrame ? 'warn' : 'ok');
+  }
+
+  function detectPolicy() {
+    var pp = document.permissionsPolicy || document.featurePolicy;
+    if (!pp || typeof pp.allowsFeature !== 'function') {
+      setDiag('policy', 'nicht abfragbar in diesem Browser', '');
+      return;
+    }
+    try {
+      var allowed = pp.allowsFeature('microphone');
+      setDiag('policy', allowed ? 'ja – der Rahmen gibt das Mikrofon frei' : 'NEIN – der umgebende Rahmen gibt das Mikrofon nicht frei', allowed ? 'ok' : 'bad');    } catch (e) {
+      setDiag('policy', 'nicht abfragbar (' + e.name + ')', '');
+    }
+  }
+
+  function detectBrowser() {
+    var ua = navigator.userAgent;
+    var os = 'unbekannt';
+    var m;
+    if (/iPhone|iPad|iPod/.test(ua) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1)) {
+      m = ua.match(/OS (\d+)[_.](\d+)/); os = 'iOS/iPadOS' + (m ? ' ' + m[1] + '.' + m[2] : '');
+    } else if (/Android/.test(ua)) {
+      m = ua.match(/Android ([\d.]+)/); os = 'Android' + (m ? ' ' + m[1] : '');
+    } else if (/Windows/.test(ua)) { os = 'Windows'; }
+    else if (/Mac OS X/.test(ua)) { os = 'macOS'; }
+    else if (/Linux/.test(ua)) { os = 'Linux'; }
+
+    var br = 'unbekannt';
+    if ((m = ua.match(/SamsungBrowser\/([\d.]+)/))) br = 'Samsung Internet ' + m[1];
+    else if ((m = ua.match(/EdgA?\/([\d.]+)/))) br = 'Edge ' + m[1];
+    else if ((m = ua.match(/OPR\/([\d.]+)/))) br = 'Opera ' + m[1];
+    else if ((m = ua.match(/FxiOS\/([\d.]+)/))) br = 'Firefox (iOS) ' + m[1];
+    else if ((m = ua.match(/CriOS\/([\d.]+)/))) br = 'Chrome (iOS) ' + m[1];
+    else if ((m = ua.match(/Firefox\/([\d.]+)/))) br = 'Firefox ' + m[1];
+    else if ((m = ua.match(/Chrome\/([\d.]+)/))) br = 'Chrome ' + m[1];
+    else if ((m = ua.match(/Version\/([\d.]+).*Safari/))) br = 'Safari ' + m[1];
+    if (/; wv\)|FBAN|FBAV|Instagram|GSA\//.test(ua)) br += ' (In-App-Browser/WebView)';
+
+    setDiag('browser', br + ' auf ' + os, '');
+    setDiag('ua', ua, 'small');
+    setDiag('secure', window.isSecureContext ? 'ja' : 'NEIN – Mikrofon ist ohne HTTPS gesperrt', window.isSecureContext ? 'ok' : 'bad');
+  }
+
+  /* ---------- Berechtigung ---------- */
+  function checkPermission() {
+    if (!navigator.permissions || !navigator.permissions.query) {
+      setDiag('perm', 'nicht abfragbar (Permissions API fehlt)', '');
+      return;
+    }
+    navigator.permissions.query({ name: 'microphone' }).then(function (p) {
+      var show = function () {
+        var map = {
+          granted: ['erlaubt (granted)', 'ok'],
+          denied: ['verweigert (denied)', 'bad'],
+          prompt: ['noch offen – wird beim nächsten Zugriff abgefragt (prompt)', 'warn']
+        };
+        var r = map[p.state] || [p.state, ''];
+        setDiag('perm', r[0], r[1]);
+      };
+      show();
+      p.onchange = show;
+    }).catch(function (e) {
+      setDiag('perm', 'nicht abfragbar (' + e.name + ')', '');
+    });
+  }
+
+  /* ---------- Sprachausgabe ---------- */
+  function loadVoices() {
+    if (!synth) return;
+    var all = synth.getVoices() || [];
+    germanVoices = all.filter(function (v) { return /^de([-_]|$)/i.test(v.lang); });
+    if (!all.length) {
+      setDiag('voices', 'Stimmenliste noch leer (lädt evtl. noch)', 'warn');
+    } else if (!germanVoices.length) {
+      setDiag('voices', 'keine deutsche Stimme gefunden (' + all.length + ' Stimmen insgesamt)', 'bad');
+    } else {
+      setDiag('voices', germanVoices.map(function (v) {
+        return v.name + ' (' + v.lang + (v.localService ? ', offline' : ', online') + ')';
+      }).join(' · '), 'ok');
+    }
+  }
+
+  function pickVoice() {
+    if (!germanVoices.length) return null;
+    var deDE = germanVoices.filter(function (v) { return /^de[-_]DE$/i.test(v.lang); });
+    var pool = deDE.length ? deDE : germanVoices;
+    return pool.filter(function (v) { return v.localService; })[0] || pool[0];
+  }
+
+  function speak(text) {
+    return new Promise(function (resolve) {
+      if (!synth) { logError('speechSynthesis', 'not-available'); setDiag('ttsLast', 'nicht verfügbar', 'bad'); resolve(false); return; }
+      if (!text || !text.trim()) { resolve(true); return; }
+      var done = false, timer;
+      var finish = function (ok) { if (done) return; done = true; clearTimeout(timer); resolve(ok); };
+      var go = function () {
+        var u = new SpeechSynthesisUtterance(text);
+        u.lang = 'de-DE';
+        var v = pickVoice();
+        if (v) u.voice = v;
+        u.rate = 1; u.pitch = 1; u.volume = 1;
+        u.onstart = function () {
+          state.ttsWorked = true;
+          setDiag('ttsLast', 'Vorlesen gestartet (Stimme: ' + (v ? v.name : 'Standard, de-DE') + ')', 'ok');
+          updateVerdict();
+        };
+        u.onend = function () { finish(true); };
+        u.onerror = function (e) {
+          var code = e.error || 'unbekannt';
+          if (code !== 'interrupted' && code !== 'canceled') {
+            if (state.ttsWorked !== true) state.ttsWorked = false;
+            setDiag('ttsLast', 'Fehler: ' + code, 'bad');
+            updateVerdict();
+          }
+          logError('speechSynthesis', code, e.message || '');
+          finish(false);
+        };
+        // Sicherheitsnetz, falls onend (bekannter Browserfehler) nie kommt
+        timer = setTimeout(function () { finish(true); }, 5000 + text.length * 120);
+        synth.speak(u);
+      };
+      if (synth.speaking || synth.pending) { synth.cancel(); setTimeout(go, 150); } else { go(); }
+    });
+  }
+
+  /* ---------- Spracherkennung ---------- */
+  var BLOCKING = ['not-allowed', 'service-not-allowed', 'audio-capture', 'network', 'language-not-supported'];
+
+  function newRec(continuous) {
+    var r = new SR();
+    r.lang = 'de-DE';
+    r.continuous = continuous;
+    r.interimResults = true;
+    r.maxAlternatives = 1;
+    r.onaudiostart = function () { setDiag('srAudio', 'ja – Audio kommt an', 'ok'); };
+    r.addEventListener('error', function (e) {
+      var code = e.error || 'unbekannt';
+      if (BLOCKING.indexOf(code) !== -1 && state.srWorked !== true) state.srWorked = false;
+      var cls = (code === 'no-speech' || code === 'aborted') ? 'warn' : 'bad';
+      setDiag('srLast', 'Fehler: ' + code, cls);
+      if (code === 'not-allowed' || code === 'service-not-allowed') setDiag('srAudio', 'nein – Zugriff blockiert', 'bad');
+      logError('SpeechRecognition', code, e.message || '');
+      updateVerdict();
+    });
+    return r;
+  }
+
+  function markSrOk(text) {
+    state.srWorked = true;
+    setDiag('srLast', 'Text erkannt: „' + text.slice(0, 60) + (text.length > 60 ? '…' : '') + '“', 'ok');
+    updateVerdict();
+  }
+
+  function collect(e) {
+    var fin = '', inter = '';
+    for (var i = 0; i < e.results.length; i++) {
+      var res = e.results[i];
+      if (res.isFinal) fin += res[0].transcript; else inter += res[0].transcript;
+    }
+    return { fin: fin, inter: inter };
+  }
+
+  function setSpeakBtn(recording) {
+    var b = $('btnSpeak');
+    b.textContent = recording ? '⏹️ Aufnahme beenden' : '🎙️ Sprechen';
+    b.classList.toggle('recording', recording);
+  }
+
+  function toggleSpeak() {
+    if (activeRec) { try { activeRec.stop(); } catch (e) {} return; }
+    if (!SR) {
+      logError('SpeechRecognition', 'not-available');
+      setDiag('srLast', 'nicht verfügbar', 'bad');
+      $('speakStatus').textContent = 'Spracherkennung gibt es in diesem Browser nicht.';
+      updateVerdict();
+      return;
+    }
+    if (synth) synth.cancel();
+    var rec = newRec(true);
+    activeRec = rec;
+    $('text').value = '';
+    rec.onstart = function () { setSpeakBtn(true); $('speakStatus').textContent = 'Aufnahme läuft – sprich jetzt. Zum Beenden erneut antippen.'; };
+    rec.onresult = function (e) {
+      var r = collect(e);
+      $('text').value = (r.fin + r.inter).trim();
+      if (r.fin.trim()) markSrOk(r.fin.trim());
+    };
+    rec.onend = function () {
+      activeRec = null;
+      setSpeakBtn(false);
+      $('speakStatus').textContent = $('text').value ? 'Aufnahme beendet.' : 'Aufnahme beendet – kein Text erkannt.';
+    };
+    try { rec.start(); $('speakStatus').textContent = 'Starte …'; }
+    catch (e) { activeRec = null; setSpeakBtn(false); logError('SpeechRecognition', e.name, e.message); }
+  }
+
+  function listenOnce() {
+    return new Promise(function (resolve) {
+      if (!SR) { logError('SpeechRecognition', 'not-available'); resolve({ text: '', error: 'not-available' }); return; }
+      var rec = newRec(false);
+      activeRec = rec;
+      var fin = '', inter = '', err = null;
+      rec.addEventListener('error', function (e) { err = e.error; });
+      rec.onresult = function (e) {
+        var r = collect(e);
+        fin = r.fin; inter = r.inter;
+        $('dialogAnswer').textContent = (fin + inter).trim() || '…';
+        if (fin.trim()) markSrOk(fin.trim());
+      };
+      rec.onend = function () { activeRec = null; resolve({ text: (fin || inter).trim(), error: err }); };
+      try { rec.start(); }
+      catch (e) { activeRec = null; logError('SpeechRecognition', e.name, e.message); resolve({ text: '', error: e.name }); }
+    });
+  }
+
+  function runDialog() {
+    var btn = $('btnDialog');
+    if (activeRec) { try { activeRec.stop(); } catch (e) {} return; }
+    btn.disabled = true;
+    $('dialogAnswer').textContent = '';
+    $('dialogStatus').textContent = '🔊 Frage wird vorgelesen …';
+    speak('Wie ist dein Match heute gelaufen?').then(function () {
+      $('dialogStatus').textContent = '🎙️ Ich höre zu – antworte jetzt.';
+      btn.disabled = false;
+      btn.textContent = '⏹️ Zuhören beenden';
+      btn.classList.add('recording');
+      return listenOnce();
+    }).then(function (res) {
+      btn.textContent = '💬 Gespräch starten';
+      btn.classList.remove('recording');
+      if (!res.text) {
+        $('dialogStatus').textContent = 'Keine Antwort erkannt' + (res.error ? ' (Fehler: ' + res.error + ')' : '') + '.';
+        return;
+      }
+      $('dialogAnswer').textContent = res.text;
+      $('dialogStatus').textContent = '🔊 Bestätigung wird vorgelesen …';
+      return speak('Danke, ich habe verstanden: ' + res.text).then(function () {
+        $('dialogStatus').textContent = 'Gesprächstest abgeschlossen.';
+      });
+    }).catch(function (e) {
+      logError('JavaScript', e.name || 'Fehler', e.message);
+    }).then(function () {
+      btn.disabled = false;
+    });
+  }
+
+  /* ---------- getUserMedia ---------- */
+  function testMic() {
+    var btn = $('btnMic');
+    if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+      state.gumOk = false;
+      setDiag('gum', 'nicht verfügbar (navigator.mediaDevices fehlt)', 'bad');
+      logError('getUserMedia', 'not-available');
+      updateVerdict();
+      return;
+    }
+    btn.disabled = true;
+    $('micStatus').textContent = 'Frage Mikrofon an …';
+    navigator.mediaDevices.getUserMedia({ audio: true }).then(function (stream) {
+      state.gumOk = true;
+      var track = stream.getAudioTracks()[0];
+      setDiag('gum', 'ERLAUBT – Mikrofon: ' + ((track && track.label) || 'unbenannt'), 'ok');
+      updateVerdict();
+      checkPermission();
+      measureLevel(stream, function (peak) {
+        stream.getTracks().forEach(function (t) { t.stop(); });
+        var pct = Math.round(peak * 100);
+        var info = pct > 3 ? 'Signal empfangen (Spitzenpegel ' + pct + ' %).' : 'Kaum Signal (Spitzenpegel ' + pct + ' %) – evtl. stumm oder sehr leise.';
+        $('micStatus').textContent = 'Mikrofonzugriff erlaubt. ' + info;
+        setDiag('gum', diagValues.gum + ' · ' + info, pct > 3 ? 'ok' : 'warn');
+        btn.disabled = false;
+      });
+    }).catch(function (e) {
+      state.gumOk = false;
+      setDiag('gum', 'BLOCKIERT – ' + e.name, 'bad');
+      $('micStatus').textContent = 'Kein Zugriff: ' + e.name + ' – ' + explain('getUserMedia', e.name);
+      logError('getUserMedia', e.name, e.message);
+      updateVerdict();
+      checkPermission();
+      btn.disabled = false;
+    });
+  }
+
+  function measureLevel(stream, done) {
+    var AC = window.AudioContext || window.webkitAudioContext;
+    if (!AC) { done(0); return; }
+    var ctx, analyser, data, peak = 0, start = Date.now();
+    try {
+      ctx = new AC();
+      var src = ctx.createMediaStreamSource(stream);
+      analyser = ctx.createAnalyser();
+      analyser.fftSize = 512;
+      src.connect(analyser);
+      data = new Uint8Array(analyser.fftSize);
+      if (ctx.state === 'suspended' && ctx.resume) ctx.resume();
+    } catch (e) { done(0); return; }
+    $('micStatus').textContent = 'Zugriff erlaubt – sprich jetzt 3 Sekunden …';
+    (function tick() {
+      analyser.getByteTimeDomainData(data);
+      var max = 0;
+      for (var i = 0; i < data.length; i++) { var v = Math.abs(data[i] - 128) / 128; if (v > max) max = v; }
+      if (max > peak) peak = max;
+      $('meterBar').style.width = Math.min(100, max * 160) + '%';
+      if (Date.now() - start < 3000) { requestAnimationFrame(tick); }
+      else { $('meterBar').style.width = '0'; try { ctx.close(); } catch (e) {} done(peak); }
+    })();
+  }
+
+  /* ---------- Bericht kopieren ---------- */
+  function buildReport() {
+    var lines = ['SPRACH-TEST – Diagnose', 'Zeit: ' + new Date().toLocaleString('de-DE'), 'Gesamteinschätzung: ' + $('verdict').textContent, ''];
+    DIAG.forEach(function (d) { lines.push(d[1] + ': ' + diagValues[d[0]]); });
+    lines.push('', 'FEHLERMELDUNGEN:');
+    if (!state.errors.length) lines.push('keine');
+    state.errors.forEach(function (e) {
+      lines.push('- ' + e.time + ' | ' + e.source + ' | ' + e.code + ' | ' + e.text + (e.raw ? ' | Original: ' + e.raw : ''));
+    });
+    return lines.join('\n');
+  }
+
+  function copyReport() {
+    var text = buildReport();
+    var ta = $('report');
+    var fallback = function () {
+      ta.value = text;
+      ta.hidden = false;
+      ta.focus();
+      ta.select();
+      ta.setSelectionRange(0, text.length);
+      var ok = false;
+      try { ok = document.execCommand('copy'); } catch (e) {}
+      $('copyStatus').textContent = ok ? '✅ In die Zwischenablage kopiert.' : 'Automatisches Kopieren blockiert – Text unten markieren und manuell kopieren.';
+    };
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      navigator.clipboard.writeText(text).then(function () {
+        $('copyStatus').textContent = '✅ In die Zwischenablage kopiert.';
+        ta.value = text; ta.hidden = false;
+      }).catch(function (e) {
+        logError('Clipboard', e.name, e.message);
+        fallback();
+      });
+    } else {
+      fallback();
+    }
+  }
+
+  /* ---------- Start ---------- */
+  function init() {
+    buildDiag();
+    setDiag('sr', SR ? 'ja (' + (window.SpeechRecognition ? 'SpeechRecognition' : 'webkitSpeechRecognition') + ')' : 'NEIN', SR ? 'ok' : 'bad');
+    setDiag('srLast', 'noch nicht getestet', '');
+    setDiag('srAudio', 'noch nicht getestet', '');
+    setDiag('tts', synth ? 'ja' : 'NEIN', synth ? 'ok' : 'bad');
+    setDiag('ttsLast', 'noch nicht getestet', '');
+    setDiag('gum', 'noch nicht getestet – „Mikrofon direkt prüfen“ antippen', '');
+    detectFrame();
+    detectPolicy();
+    detectBrowser();
+    checkPermission();
+
+    if (synth) {
+      loadVoices();
+      if ('onvoiceschanged' in synth) synth.onvoiceschanged = loadVoices;
+      setTimeout(loadVoices, 500);
+      setTimeout(loadVoices, 2000);
+    } else {
+      setDiag('voices', 'keine (speechSynthesis fehlt)', 'bad');
+      $('btnRead').disabled = true;
+    }
+
+    $('btnSpeak').addEventListener('click', toggleSpeak);
+    $('btnRead').addEventListener('click', function () {
+      var t = $('text').value.trim();
+      speak(t || 'Das Textfeld ist leer. Sprich oder tippe zuerst etwas ein.');
+    });
+    $('btnDialog').addEventListener('click', runDialog);
+    $('btnMic').addEventListener('click', testMic);
+    $('btnCopy').addEventListener('click', copyReport);
+    updateVerdict();
+  }
+
+  init();
+})();
+</script>
+</body>
+</html>
